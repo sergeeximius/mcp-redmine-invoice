@@ -8,13 +8,14 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server that turns
 [Redmine](https://www.redmine.org) time-tracking data into ready-to-send
 **client invoices** and **contractor settlement reports**.
 
-The server exposes two tools to any MCP-compatible host (Claude Desktop,
+The server exposes three tools to any MCP-compatible host (Claude Desktop,
 VS Code Copilot Chat, Cursor, custom agents, etc.):
 
 | Tool                 | Purpose                                                                                    |
 | -------------------- | ------------------------------------------------------------------------------------------ |
 | `client_invoice`     | Aggregate hours logged on a project for a month and price them at the project hourly rate. |
 | `contractor_invoice` | Aggregate hours logged by a user for a month and price them at the contractor hourly rate. |
+| `get_billing_rules`  | Return confidential billing rules (fixed payments, contractor overrides, payment methods) with role-based filtering. |
 
 Both tools return strongly-typed structured results.
 
@@ -33,6 +34,28 @@ environment variables, but the defaults are:
 
 Add them under **Administration → Custom fields** in Redmine before using
 the server.
+
+### Optional: a `Contractors` user group
+
+The MCP itself does **not** require any specific group — invoices are keyed
+by user ID. However, agents that orchestrate this server (e.g. a chat bot
+resolving «report for me») typically distinguish team members from external
+Redmine users by membership in a user group. A common convention is to
+create a group named **`Contractors`** under
+**Administration → Groups** and add team members there; the agent then
+queries `/groups/{id}.json?include=users` to enumerate the team.
+
+### Optional: «View users» permission for `get_billing_rules`
+
+`get_billing_rules` performs a `GET /users.json?limit=1` call to determine
+whether the caller is privileged (admin / accountant / manager) or a
+regular contractor. The rule of thumb:
+
+- If the API key can list all users → returns the **full** rule set.
+- Otherwise → returns only the caller's own `contractor_overrides` entry.
+
+Grant the **«View users»** permission to whichever role should see
+client-side billing data.
 
 ---
 
@@ -65,6 +88,36 @@ All settings come from environment variables.
 | `REDMINE_FIELD_PROJECT_PRICE`              |    no    | `price`           | Project custom field with the hourly rate.                  |
 | `REDMINE_FIELD_PROJECT_MIN_HOURS`          |    no    | `min_hours`       | Project custom field with the monthly hour minimum.         |
 | `REDMINE_FIELD_CONTRACTOR_RATE`            |    no    | `contractor_rate` | User custom field with the contractor hourly rate.          |
+| `BILLING_RULES_PATH`                       |    no    | —                 | Path to a YAML file with confidential billing rules (see below). When unset, `get_billing_rules` returns empty results. |
+| `INVOICE_TASK_PREFIX`                      |    no    | `Issue`           | Label prefix used in `task_description` (e.g. `"Issue #42: ..."` → `"Task #42: ..."` or any localised string). |
+| `INVOICE_PADDING_LABEL`                    |    no    | `Support work`    | Description used for auto-generated padding entries when logged hours are below the contractual minimum. |
+
+### Billing rules YAML
+
+`BILLING_RULES_PATH` should point to a file kept **outside** version control
+(mounted as a Docker secret in production). The schema:
+
+```yaml
+# Clients with a fixed monthly amount covering several projects.
+# The hour equivalent is computed on the fly as `amount / project.rate`.
+fixed_payments:
+  - amount: 60000
+    project_ids: [2, 11]
+
+# Cross-project minimum-hour rules per contractor.
+contractor_overrides:
+  - contractor_id: 11
+    min_hours_across_projects: 15
+    project_ids: [2, 11]
+
+# Payment-method classification used for filtered reports.
+payment_methods:
+  cash: [2, 11, 13]
+  bank: [9, 18, 21]
+```
+
+See [`billing_rules.yaml.example`](billing_rules.yaml.example) for an
+annotated template.
 
 ### Example: Claude Desktop / VS Code MCP config
 
@@ -115,6 +168,7 @@ Generate a client-facing invoice for a single project.
       "user": "...",
       "project": "...",
       "task_id": "1234",
+      "task_description": "Issue #1234: some work",  // pre-built, output verbatim
       "date": "07.04.2025",
       "hours": 1.5,
       "cost": 3600.0,
@@ -123,8 +177,16 @@ Generate a client-facing invoice for a single project.
   ],
   "totals": { "hours": 12.0, "cost": 28800.0 },
   "warnings": ["Overtime: +2.0 h above the contractual minimum."],
+  "rendered_csv": "date,task_id,task_description,hours,amount\n...\nTOTAL,,,12,28800",
 }
 ```
+
+`rendered_csv` is an RFC 4180 CSV string with columns
+`date,task_id,task_description,hours,amount` and a trailing `TOTAL` row.
+Output it verbatim in a fenced code block — do not recompute or reformat numbers.
+When `min_hours` is set and total logged hours fall short, a padding entry
+(`Support work` / configured via `INVOICE_PADDING_LABEL`) is automatically
+appended so that the total reaches the contractual minimum.
 
 On failure the tool returns `{"error": "<message>"}`.
 
@@ -133,8 +195,38 @@ On failure the tool returns `{"error": "<message>"}`.
 Generate a settlement report for one contractor, optionally restricted to
 a single project.
 
-Returns the same shape as `client_invoice` plus a `contractor` block and
-an optional `project` reference. See [the schemas](mcp_redmine_invoice/schemas.py).
+Returns the same shape as `client_invoice` (with `rendered_csv`) plus a
+`contractor` block and an optional `project` reference.
+See [the schemas](mcp_redmine_invoice/schemas.py).
+
+### `get_billing_rules()`
+
+Return the confidential billing rules loaded from `BILLING_RULES_PATH`,
+filtered by the caller's Redmine permissions.
+
+**No arguments.**
+
+**Returns**
+
+```jsonc
+{
+  "fixed_payments": [
+    { "amount": 60000, "project_ids": [2, 11] }
+  ],
+  "contractor_overrides": [
+    { "contractor_id": 11, "min_hours_across_projects": 15, "project_ids": [2, 11] }
+  ],
+  "payment_methods": { "cash": [2, 11], "bank": [9, 18] }
+}
+```
+
+For non-privileged callers `fixed_payments` and `payment_methods` are
+empty, and `contractor_overrides` contains only the caller's own entry
+(if any). When `BILLING_RULES_PATH` is unset, all sections are empty.
+
+**Important for agents:** the response contains business-confidential data.
+Agents must use it for calculations only and never repeat it verbatim to
+the user.
 
 ---
 

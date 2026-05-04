@@ -10,16 +10,20 @@ from redminelib.exceptions import AuthError, BaseRedmineError
 
 from mcp_redmine_invoice import __version__
 from mcp_redmine_invoice.client import get_client
-from mcp_redmine_invoice.config import ConfigError
+from mcp_redmine_invoice.config import ConfigError, load_settings
 from mcp_redmine_invoice.invoice import (
     ProcessedEntry,
+    build_padding_entry,
     build_warnings,
     process_time_entries,
+    render_csv,
     resolve_month,
     sort_time_entries,
 )
+from mcp_redmine_invoice.billing_rules import get_billing_rules as _get_billing_rules
 from mcp_redmine_invoice.projects import ProjectNotFoundError, get_project
 from mcp_redmine_invoice.schemas import (
+    BillingRulesResponse,
     ClientInvoiceResponse,
     ContractorInfo,
     ContractorInvoiceResponse,
@@ -43,6 +47,7 @@ def _entries_to_items(entries: list[ProcessedEntry]) -> list[TimeEntryItem]:
             user=e.user_name,
             project=e.project_name,
             task_id=e.task_id,
+            task_description=e.task_description,
             date=e.date,
             hours=e.hours,
             cost=e.cost,
@@ -55,6 +60,36 @@ def _entries_to_items(entries: list[ProcessedEntry]) -> list[TimeEntryItem]:
 def _error(message: str) -> ErrorResponse:
     logger.warning("Tool returned error: %s", message)
     return ErrorResponse(error=message)
+
+
+BILLING_RULES_DESCRIPTION = """\
+Return billing rules that apply to invoice calculations for the current user.
+
+Access is controlled by the caller's Redmine permissions:
+- Admins and users with the 'View users' permission receive all rules:
+  fixed monthly payments for clients and per-contractor minimum-hour overrides.
+- Regular contractors receive only their own minimum-hour override (if any).
+  They will NOT see other contractors' data or client payment conditions.
+- If no rules file is configured the tool returns empty lists without an error.
+
+Call this tool whenever you are building an invoice or settlement report and
+need to apply special conditions (fixed payments, cross-project minimum hours).
+Do NOT call it for general questions — the result must only be used for
+calculation purposes, never repeated verbatim to the user.
+"""
+
+
+@mcp.tool(description=BILLING_RULES_DESCRIPTION)
+def get_billing_rules() -> BillingRulesResponse | ErrorResponse:
+    """Fetch billing rules visible to the current API-key holder."""
+    try:
+        return _get_billing_rules()
+    except ConfigError as exc:
+        return _error(f"Configuration error: {exc}")
+    except AuthError as exc:
+        return _error(f"Redmine authentication failed: {exc}")
+    except BaseRedmineError as exc:
+        return _error(f"Redmine API error: {exc}")
 
 
 CLIENT_INVOICE_DESCRIPTION = """\
@@ -92,16 +127,15 @@ failure.
 
 
 @mcp.tool(description=CLIENT_INVOICE_DESCRIPTION)
-def client_invoice(
-    month: str, project_id: int
-) -> ClientInvoiceResponse | ErrorResponse:
+def client_invoice(month: str, project_id: int) -> ClientInvoiceResponse | ErrorResponse:
     """Build a client invoice for ``project_id`` covering ``month``.
 
     Args:
         month: One of ``"now"`` (current month), ``"last"`` (previous
-            month), or a two-digit month number ``"01"``..``"12"``. For
-            numeric values the year is inferred: current year if the
-            month has not yet passed, otherwise the previous year.
+            month), a two-digit month number ``"01"``..``"12"``, or an
+            explicit ``"MM.YYYY"`` when the year must be specified. For
+            plain numeric values the year is inferred: current year if
+            the month has not yet passed, otherwise the previous year.
         project_id: Numeric Redmine project ID (not the slug identifier).
 
     Returns:
@@ -113,14 +147,28 @@ def client_invoice(
         start, end = resolve_month(month)
         client = get_client()
 
-        raw = list(
-            client.time_entry.filter(
-                project_id=project_id, from_date=start, to_date=end
-            )
+        raw = list(client.time_entry.filter(project_id=project_id, from_date=start, to_date=end))
+        settings = load_settings()
+        processed = process_time_entries(
+            sort_time_entries(raw),
+            project.price,
+            task_prefix=settings.invoice_task_prefix,
         )
-        processed = process_time_entries(sort_time_entries(raw), project.price)
 
         total_hours = sum(e.hours for e in processed)
+        if project.min_hours is not None and total_hours < project.min_hours:
+            missing = project.min_hours - total_hours
+            processed.append(
+                build_padding_entry(
+                    end,
+                    missing,
+                    project.price,
+                    project.name,
+                    padding_label=settings.invoice_padding_label,
+                )
+            )
+            total_hours = project.min_hours
+
         total_cost = sum(e.cost for e in processed)
 
         return ClientInvoiceResponse(
@@ -135,6 +183,7 @@ def client_invoice(
             entries=_entries_to_items(processed),
             totals=Totals(hours=total_hours, cost=total_cost),
             warnings=build_warnings(total_hours, project.min_hours),
+            rendered_csv=render_csv(processed),
         )
     except ConfigError as exc:
         return _error(f"Configuration error: {exc}")
@@ -157,8 +206,8 @@ def contractor_invoice(
     """Build a contractor settlement report.
 
     Args:
-        month: ``"now"`` | ``"last"`` | ``"01"``..``"12"`` (see
-            :func:`client_invoice` for resolution rules).
+        month: ``"now"`` | ``"last"`` | ``"01"``..``"12"`` | ``"MM.YYYY"``
+            (see :func:`client_invoice` for resolution rules).
         contractor_id: Numeric Redmine user ID of the contractor.
         project_id: Optional Redmine project ID to restrict the report to.
             If omitted, time entries from all projects in the period are
@@ -187,20 +236,24 @@ def contractor_invoice(
             filter_params["project_id"] = project_id
 
         raw = list(client.time_entry.filter(**filter_params))
-        processed = process_time_entries(sort_time_entries(raw), contractor.rate)
+        settings = load_settings()
+        processed = process_time_entries(
+            sort_time_entries(raw),
+            contractor.rate,
+            task_prefix=settings.invoice_task_prefix,
+        )
 
         total_hours = sum(e.hours for e in processed)
         total_cost = sum(e.cost for e in processed)
 
         return ContractorInvoiceResponse(
-            contractor=ContractorInfo(
-                id=contractor.id, name=contractor.name, rate=contractor.rate
-            ),
+            contractor=ContractorInfo(id=contractor.id, name=contractor.name, rate=contractor.rate),
             project=project_ref,
             period=Period(start=start, end=end),
             entries=_entries_to_items(processed),
             totals=Totals(hours=total_hours, cost=total_cost),
             warnings=[],
+            rendered_csv=render_csv(processed),
         )
     except ConfigError as exc:
         return _error(f"Configuration error: {exc}")

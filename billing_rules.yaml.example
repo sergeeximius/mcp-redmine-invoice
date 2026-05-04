@@ -1,0 +1,61 @@
+# billing_rules.yaml — EXAMPLE
+#
+# CONFIDENTIAL — do NOT commit a real file with this content to any repository.
+# Mount the production copy as a secret into the mcp-redmine-invoice container
+# and set the environment variable:
+#   BILLING_RULES_PATH=/run/secrets/billing_rules.yaml
+#
+# Schema
+# ------
+# fixed_payments:        Clients (legacy) who pay a flat monthly amount instead
+#                        of an hourly minimum. Hours are NOT stored — they are
+#                        derived on demand as `amount / project.price` using
+#                        the current rate from the project custom field.
+#                        New clients should use the `min_hours` project custom
+#                        field instead of this section.
+#   - amount:            Fixed monthly amount in the project's billing
+#                         currency (same units as the project ``price`` field).
+#     project_ids:       List of Redmine project IDs covered by this payment.
+#                        All listed projects are billed together as a single
+#                        invoice; sum hours across them.
+#
+# contractor_overrides:  Per-contractor minimums that span several projects.
+#                        Use only when the standard per-project `min_hours` is
+#                        not sufficient (e.g. minimum is contractually defined
+#                        as a sum across two related projects).
+#   - contractor_id:     Numeric Redmine user ID.
+#     min_hours_across_projects:
+#                        Minimum billable hours counted as a SUM across all
+#                        listed project_ids, not per-project individually.
+#     project_ids:       Projects to sum hours across.
+#
+# payment_methods:       Classification of projects by how the client pays.
+#                        Used to filter reports such as "only cash clients".
+#   cash: [<id>, ...]    Project IDs whose clients pay in cash.
+#   bank: [<id>, ...]    Project IDs whose clients pay by bank transfer.
+#
+# project_types:         Classification of projects by ownership type.
+#                        Used to filter reports such as "only external clients".
+#   internal: [<id>, ...]  Project IDs belonging to the company itself.
+#   external: [<id>, ...]  Project IDs belonging to external clients.
+
+fixed_payments:
+  # Legacy client paying a flat amount across two related projects.
+  # Replace with real values; keep this file out of source control.
+  - amount: 60000
+    project_ids: [101, 102]
+
+contractor_overrides:
+  # Contractor whose contractual minimum spans two projects together.
+  - contractor_id: 999
+    min_hours_across_projects: 15
+    project_ids: [101, 102]
+
+payment_methods:
+  cash: [101, 102, 103]
+  bank: [104, 105]
+
+project_types:
+  internal: [104]
+  external: [101, 102, 103, 105]
+  bank: [201, 202, 203]

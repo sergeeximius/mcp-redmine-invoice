@@ -15,6 +15,16 @@ def test_load_settings_success() -> None:
     assert settings.field_project_price == "price"
     assert settings.field_project_min_hours == "min_hours"
     assert settings.field_contractor_rate == "contractor_rate"
+    assert settings.invoice_task_prefix == "Issue"
+    assert settings.invoice_padding_label == "Support work"
+
+
+def test_load_settings_invoice_locale(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INVOICE_TASK_PREFIX", "Задача")
+    monkeypatch.setenv("INVOICE_PADDING_LABEL", "Техническая поддержка проекта")
+    settings = load_settings()
+    assert settings.invoice_task_prefix == "Задача"
+    assert settings.invoice_padding_label == "Техническая поддержка проекта"
 
 
 def test_load_settings_strips_trailing_slash(monkeypatch: pytest.MonkeyPatch) -> None:
