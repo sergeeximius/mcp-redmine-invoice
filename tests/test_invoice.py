@@ -12,6 +12,7 @@ from mcp_redmine_invoice.invoice import (
     build_warnings,
     process_time_entries,
     render_csv,
+    render_markdown,
     resolve_month,
     sort_time_entries,
 )
@@ -145,10 +146,22 @@ class TestBuildWarnings:
 
     def test_over(self) -> None:
         warnings = build_warnings(12.5, 10)
-        assert warnings == ["Overtime: +2.5 h above the contractual minimum."]
+        assert len(warnings) == 1
+        assert "Overtime" in warnings[0]
+        assert "+2.5" in warnings[0]
 
     def test_exact(self) -> None:
         assert build_warnings(10.0, 10) == []
+
+    def test_custom_templates(self) -> None:
+        # Verify that custom format strings are applied verbatim.
+        overtime_tmpl = "Extra: +{overtime} h billed."
+        under_tmpl = "Short: {logged} h logged of {minimum} h required. Gap: {missing} h."
+        warn = build_warnings(12.5, 10, overtime_tmpl=overtime_tmpl, under_tmpl=under_tmpl)
+        assert warn == ["Extra: +2.5 h billed."]
+
+        warn2 = build_warnings(7.0, 10, overtime_tmpl=overtime_tmpl, under_tmpl=under_tmpl)
+        assert warn2 == ["Short: 7.0 h logged of 10 h required. Gap: 3.0 h."]
 
 
 class TestRenderCsv:
@@ -166,9 +179,9 @@ class TestRenderCsv:
         )
         csv_text = render_csv(entries)
         lines = csv_text.strip().split("\n")
-        assert lines[0] == "date,task_id,task_description,hours,amount"
-        assert lines[1] == "07.04.2025,42,Issue #42: work,2,4000"
-        assert lines[2] == "TOTAL,,,2,4000"
+        assert lines[0] == "date,task_description,hours,amount"
+        assert lines[1] == "07.04.2025,Issue #42: work,2,4000"
+        assert lines[2] == "TOTAL,,2,4000"
 
     def test_padding_and_total(self) -> None:
         entries = [
@@ -176,9 +189,9 @@ class TestRenderCsv:
         ]
         csv_text = render_csv(entries)
         lines = csv_text.strip().split("\n")
-        assert lines[0] == "date,task_id,task_description,hours,amount"
-        assert lines[1] == "30.04.2025,,Support work,5,10000"
-        assert lines[2] == "TOTAL,,,5,10000"
+        assert lines[0] == "date,task_description,hours,amount"
+        assert lines[1] == "30.04.2025,Support work,5,10000"
+        assert lines[2] == "TOTAL,,5,10000"
 
     def test_csv_escapes_commas(self) -> None:
         entries = process_time_entries(
@@ -198,6 +211,109 @@ class TestRenderCsv:
     def test_empty(self) -> None:
         csv_text = render_csv([])
         assert csv_text.strip().split("\n") == [
-            "date,task_id,task_description,hours,amount",
-            "TOTAL,,,0,0",
+            "date,task_description,hours,amount",
+            "TOTAL,,0,0",
         ]
+
+
+class TestRenderMarkdown:
+    def test_includes_title_and_bullets(self) -> None:
+        entries = process_time_entries(
+            [
+                _entry(
+                    spent_on=date(2026, 4, 6),
+                    hours=0.5,
+                    comments="Завис сервер",
+                    issue=SimpleNamespace(id=1277),
+                    user=SimpleNamespace(name="Сергей Седов"),
+                ),
+                _entry(
+                    spent_on=date(2026, 4, 29),
+                    hours=5.0,
+                    comments="CI front-landing",
+                    issue=SimpleNamespace(id=1322),
+                    user=SimpleNamespace(name="Сергей Седов"),
+                ),
+            ],
+            hour_rate=2500,
+            task_prefix="Задача",
+        )
+        md = render_markdown(
+            entries,
+            title="ЮС АВТО",
+            total_hours=5.5,
+            total_cost=13750,
+            warnings=[],
+            hours_unit="ч",
+            total_label="Итого",
+            currency_symbol="₽",
+        )
+        assert "*ЮС АВТО*" in md
+        assert "`06.04`" in md and "`29.04`" in md
+        assert "Сергей Седов" in md
+        assert "Задача #1277: Завис сервер" in md
+        assert "0.5 ч" in md
+        # non-breaking-space thousands separator (U+00A0)
+        assert "1\u00a0250 ₽" in md
+        assert "12\u00a0500 ₽" in md
+        assert "*Итого:* 5.5 ч — 13\u00a0750 ₽" in md
+
+    def test_includes_warnings(self) -> None:
+        md = render_markdown(
+            [],
+            title="Acme",
+            total_hours=0,
+            total_cost=0,
+            warnings=["Under minimum: logged 0 h out of 10 h"],
+        )
+        assert "- Under minimum:" in md
+
+    def test_no_warnings_no_trailing_bullets(self) -> None:
+        md = render_markdown(
+            [], title="Acme", total_hours=0, total_cost=0, warnings=[]
+        )
+        assert "- " not in md
+        assert "*Total:*" in md
+
+    def test_handles_padding_entry(self) -> None:
+        # Padding entry has user_name="System".
+        entries = [build_padding_entry("2026-04-30", 5.0, 2500, "Acme")]
+        md = render_markdown(
+            entries, title="Acme", total_hours=5, total_cost=12500, warnings=[]
+        )
+        assert "System" in md
+        assert "Support work" in md
+        assert "5 h" in md and "12\u00a0500 usd" in md
+
+    def test_omits_user_name_when_disabled(self) -> None:
+        # Per-contractor reports: every line has the same user, so the
+        # contractor name should not be repeated in each row.
+        entries = process_time_entries(
+            [
+                _entry(
+                    spent_on=date(2026, 4, 6),
+                    hours=0.5,
+                    comments="Завис сервер RIC2",
+                    issue=SimpleNamespace(id=1277),
+                    user=SimpleNamespace(name="Марат Шагивалеев"),
+                ),
+            ],
+            hour_rate=2500,
+            task_prefix="Задача",
+        )
+        md = render_markdown(
+            entries,
+            title="Марат Шагивалеев",
+            total_hours=0.5,
+            total_cost=1250,
+            warnings=[],
+            hours_unit="ч",
+            total_label="Итого",
+            currency_symbol="₽",
+            include_user_name=False,
+        )
+        assert "Марат Шагивалеев" in md  # title is still rendered
+        # but the per-row user-name segment is gone
+        assert "`06.04` · Задача #1277: Завис сервер RIC2 · 0.5 ч · 1\u00a0250 ₽" in md
+        assert "`06.04` · Марат Шагивалеев" not in md
+

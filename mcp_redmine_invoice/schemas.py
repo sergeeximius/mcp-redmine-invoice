@@ -32,6 +32,7 @@ class ProjectRef(BaseModel):
 
     id: int
     name: str
+    identifier: str = ""
 
 
 class Period(BaseModel):
@@ -55,7 +56,7 @@ class TimeEntryItem(BaseModel):
         ...,
         description=(
             "Pre-formatted display label. "
-            "For entries linked to an issue: 'Задача #<id>: <comment>'. "
+            "For entries linked to an issue: 'Issue #<id>: <comment>'. "
             "For entries without an issue (e.g. padding): just the comment text. "
             "Use this field verbatim — do not reformat it."
         ),
@@ -84,9 +85,19 @@ class ClientInvoiceResponse(BaseModel):
     rendered_csv: str = Field(
         ...,
         description=(
-            "RFC 4180 CSV with columns date,task_id,task_description,hours,amount "
+            "RFC 4180 CSV with columns date,task_description,hours,amount "
             "and a trailing TOTAL row. Output VERBATIM in a fenced code block. "
             "Do NOT recompute or reformat numbers."
+        ),
+    )
+    rendered_markdown: str = Field(
+        ...,
+        description=(
+            "Chat-ready markdown block: '#### <project>' heading, one bullet "
+            "per entry in the form '`DD.MM` \u00b7 <user> \u00b7 <task> \u00b7 "
+            "<H> \u0447 \u00b7 <A> \u20bd', a '**\u0418\u0442\u043e\u0433\u043e:**' "
+            "line, and one bullet per warning. Output VERBATIM \u2014 do not "
+            "reformat or merge with other sections."
         ),
     )
 
@@ -105,9 +116,19 @@ class ContractorInvoiceResponse(BaseModel):
     rendered_csv: str = Field(
         ...,
         description=(
-            "RFC 4180 CSV with columns date,task_id,task_description,hours,amount "
+            "RFC 4180 CSV with columns date,task_description,hours,amount "
             "and a trailing TOTAL row. Output VERBATIM in a fenced code block. "
             "Do NOT recompute or reformat numbers."
+        ),
+    )
+    rendered_markdown: str = Field(
+        ...,
+        description=(
+            "Chat-ready markdown block: '#### <contractor>' heading, one bullet "
+            "per entry in the form '`DD.MM` \u00b7 <user> \u00b7 <task> \u00b7 "
+            "<H> \u0447 \u00b7 <A> \u20bd', a '**\u0418\u0442\u043e\u0433\u043e:**' "
+            "line, and one bullet per warning. Output VERBATIM \u2014 do not "
+            "reformat or merge with other sections."
         ),
     )
 

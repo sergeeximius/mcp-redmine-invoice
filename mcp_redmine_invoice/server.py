@@ -17,6 +17,7 @@ from mcp_redmine_invoice.invoice import (
     build_warnings,
     process_time_entries,
     render_csv,
+    render_markdown,
     resolve_month,
     sort_time_entries,
 )
@@ -170,6 +171,12 @@ def client_invoice(month: str, project_id: int) -> ClientInvoiceResponse | Error
             total_hours = project.min_hours
 
         total_cost = sum(e.cost for e in processed)
+        warnings = build_warnings(
+            total_hours,
+            project.min_hours,
+            overtime_tmpl=settings.invoice_warn_overtime,
+            under_tmpl=settings.invoice_warn_under,
+        )
 
         return ClientInvoiceResponse(
             project=ProjectInfo(
@@ -182,8 +189,18 @@ def client_invoice(month: str, project_id: int) -> ClientInvoiceResponse | Error
             period=Period(start=start, end=end),
             entries=_entries_to_items(processed),
             totals=Totals(hours=total_hours, cost=total_cost),
-            warnings=build_warnings(total_hours, project.min_hours),
+            warnings=warnings,
             rendered_csv=render_csv(processed),
+            rendered_markdown=render_markdown(
+                processed,
+                title=project.name,
+                total_hours=total_hours,
+                total_cost=total_cost,
+                warnings=warnings,
+                hours_unit=settings.invoice_hours_unit,
+                total_label=settings.invoice_total_label,
+                currency_symbol=settings.invoice_currency_symbol,
+            ),
         )
     except ConfigError as exc:
         return _error(f"Configuration error: {exc}")
@@ -222,7 +239,7 @@ def contractor_invoice(
         project_ref: Optional[ProjectRef] = None
         if project_id is not None:
             project = get_project(project_id)
-            project_ref = ProjectRef(id=project.id, name=project.name)
+            project_ref = ProjectRef(id=project.id, name=project.name, identifier=project.identifier)
 
         start, end = resolve_month(month)
         client = get_client()
@@ -254,6 +271,17 @@ def contractor_invoice(
             totals=Totals(hours=total_hours, cost=total_cost),
             warnings=[],
             rendered_csv=render_csv(processed),
+            rendered_markdown=render_markdown(
+                processed,
+                title=contractor.name,
+                total_hours=total_hours,
+                total_cost=total_cost,
+                warnings=[],
+                hours_unit=settings.invoice_hours_unit,
+                total_label=settings.invoice_total_label,
+                currency_symbol=settings.invoice_currency_symbol,
+                include_user_name=False,
+            ),
         )
     except ConfigError as exc:
         return _error(f"Configuration error: {exc}")

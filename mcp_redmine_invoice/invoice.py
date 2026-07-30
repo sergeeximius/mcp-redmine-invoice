@@ -95,6 +95,9 @@ def process_time_entries(
         user = getattr(entry, "user", None)
         user_name = user.name if user is not None else "N/A"
         comment = getattr(entry, "comments", "") or ""
+        # Redmine comments may contain embedded newlines; collapse them so that
+        # the resulting task_description fits on a single rendered line.
+        comment = re.sub(r"[\r\n]+", " ", comment).strip()
         spent_on = _spent_on(entry)
         task_description = f"{task_prefix} #{task_id}: {comment}" if task_id != "N/A" else comment
 
@@ -138,19 +141,22 @@ def build_padding_entry(
     )
 
 
-def build_warnings(total_hours: float, min_hours: int | None) -> List[str]:
+def build_warnings(
+    total_hours: float,
+    min_hours: int | None,
+    *,
+    overtime_tmpl: str = "Overtime: +{overtime} h above the contractual minimum.",
+    under_tmpl: str = "Under minimum: logged {logged} h out of {minimum} h required. Missing {missing} h.",
+) -> List[str]:
     """Compose warning strings when totals deviate from the minimum."""
     if min_hours is None:
         return []
     if total_hours < min_hours:
         missing = min_hours - total_hours
-        return [
-            f"Under minimum: logged {total_hours} h out of {min_hours} h "
-            f"required. Missing {missing} h."
-        ]
+        return [under_tmpl.format(logged=total_hours, minimum=min_hours, missing=missing)]
     overtime = total_hours - min_hours
     if overtime > 0:
-        return [f"Overtime: +{overtime} h above the contractual minimum."]
+        return [overtime_tmpl.format(overtime=overtime)]
     return []
 
 
@@ -169,21 +175,91 @@ def _fmt_amount(c: float) -> str:
 def render_csv(entries: Iterable[ProcessedEntry]) -> str:
     """Render processed entries as RFC 4180 CSV.
 
-    Columns: ``date,task_id,task_description,hours,amount``.
+    Columns: ``date,task_description,hours,amount``.
+    ``task_description`` already contains the task id prefix (e.g.
+    "Issue #1234: …"), so a separate ``task_id`` column is redundant.
     A trailing ``TOTAL`` row sums hours and amounts. Headers and the TOTAL
-    label are in English so the output is locale-neutral; ``task_description``
-    already carries any localised prefix configured via environment variables.
+    label are in English so the output is locale-neutral.
     """
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(["date", "task_id", "task_description", "hours", "amount"])
+    writer.writerow(["date", "task_description", "hours", "amount"])
     total_h = 0.0
     total_c = 0.0
     for e in entries:
         writer.writerow(
-            [e.date, "" if e.task_id == "N/A" else e.task_id, e.task_description, _fmt_hours(e.hours), _fmt_amount(e.cost)]
+            [e.date, e.task_description, _fmt_hours(e.hours), _fmt_amount(e.cost)]
         )
         total_h += e.hours
         total_c += e.cost
-    writer.writerow(["TOTAL", "", "", _fmt_hours(total_h), _fmt_amount(total_c)])
+    writer.writerow(["TOTAL", "", _fmt_hours(total_h), _fmt_amount(total_c)])
     return buf.getvalue()
+
+
+def _fmt_amount_human(value: float) -> str:
+    """Format a money amount with a non-breaking-space thousands separator."""
+    integer = int(round(float(value)))
+    return f"{integer:,}".replace(",", "\u00a0")
+
+
+def _fmt_entry_date_short(value: str) -> str:
+    """Convert ``DD.MM.YYYY`` to ``DD.MM``; pass through otherwise."""
+    match = re.fullmatch(r"(\d{2})\.(\d{2})\.\d{4}", value.strip())
+    if match:
+        return f"{match.group(1)}.{match.group(2)}"
+    return value
+
+
+def render_markdown(
+    entries: Iterable[ProcessedEntry],
+    *,
+    title: str,
+    total_hours: float,
+    total_cost: float,
+    warnings: Iterable[str] = (),
+    hours_unit: str = "h",
+    total_label: str = "Total",
+    currency_symbol: str = "usd",
+    include_user_name: bool = True,
+) -> str:
+    """Render a chat-ready markdown block for a single invoice.
+
+    Format:
+        *<title>*
+        `<DD.MM>` · <user> · <task_description> · <H> h · <A> rub
+        ...
+        *Total:* <H> h — <A> rub
+        - <warning1>
+        - <warning2>
+
+    Set ``include_user_name=False`` for per-contractor reports where every
+    entry belongs to the same person — the column would otherwise repeat
+    the same name on every line and add noise to the chat output.
+
+    The output uses Telegram Markdown v1 syntax and is intended to be
+    embedded verbatim into the agent's chat answer, alongside other sections.
+    """
+    lines: list[str] = [f"*{title}*"]
+    for entry in entries:
+        date = _fmt_entry_date_short(entry.date)
+        parts: list[str] = []
+        if date:
+            parts.append(f"`{date}`")
+        if include_user_name and entry.user_name:
+            parts.append(entry.user_name)
+        if entry.task_description:
+            parts.append(entry.task_description)
+        parts.append(f"{_fmt_hours(entry.hours)} {hours_unit}")
+        parts.append(f"{_fmt_amount_human(entry.cost)} {currency_symbol}")
+        lines.append(" · ".join(parts))
+    lines.append("")
+    lines.append(
+        f"*{total_label}:* {_fmt_hours(total_hours)} {hours_unit} — "
+        f"{_fmt_amount_human(total_cost)} {currency_symbol}"
+    )
+    warnings_list = list(warnings)
+    if warnings_list:
+        lines.append("")
+        for warning in warnings_list:
+            lines.append(f"- {warning}")
+    return "\n".join(lines)

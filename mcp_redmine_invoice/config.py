@@ -32,12 +32,34 @@ INVOICE_TASK_PREFIX
     Prefix used when formatting a time entry linked to a Redmine issue.
     The entry description is rendered as ``<prefix> #<id>: <comment>``.
     Optional, defaults to ``Issue``.
-    Example: set to ``Задача`` for Russian-language invoices.
+    Example: set to a locale-specific word, e.g. ``Task`` or ``Ticket``.
 INVOICE_PADDING_LABEL
     Label used for auto-generated padding entries that bring the total
     billed hours up to the contractual minimum.
     Optional, defaults to ``Support work``.
-    Example: set to ``Техническая поддержка проекта`` for Russian-language invoices.
+    Example: set to a locale-specific label, e.g. ``Project technical support`` for English.
+INVOICE_WARN_OVERTIME
+    Warning message template when total hours exceed the contractual minimum.
+    Use ``{overtime}`` as placeholder for the extra hours.
+    Optional, defaults to ``Overtime: +{overtime} h above the contractual minimum.``
+    Example: ``Overtime: +{overtime} h — billed at standard rate.``
+INVOICE_WARN_UNDER
+    Warning message template when total hours are below the contractual minimum.
+    Use ``{logged}``, ``{minimum}``, ``{missing}`` as placeholders.
+    Optional, defaults to
+    ``Under minimum: logged {logged} h out of {minimum} h required. Missing {missing} h.``
+    Example: ``Short by {missing} h (logged {logged} h of {minimum} h minimum).``
+INVOICE_HOURS_UNIT
+    Unit label appended to hours values in the rendered markdown output.
+    Optional, defaults to ``h``.
+    Example: set to ``h`` for English or any locale-specific abbreviation.
+INVOICE_TOTAL_LABEL
+    Label used for the totals line in the rendered markdown output.
+    Optional, defaults to ``Total``.
+INVOICE_CURRENCY_SYMBOL
+    Currency symbol appended to monetary values in the rendered markdown output.
+    Optional, defaults to ``rub``.
+    Example: set to ``USD`` or any locale-specific symbol.
 """
 
 from __future__ import annotations
@@ -57,6 +79,11 @@ class RedmineSettings:
     billing_rules_path: str
     invoice_task_prefix: str
     invoice_padding_label: str
+    invoice_warn_overtime: str
+    invoice_warn_under: str
+    invoice_hours_unit: str
+    invoice_total_label: str
+    invoice_currency_symbol: str
 
 
 class ConfigError(RuntimeError):
@@ -100,4 +127,15 @@ def load_settings() -> RedmineSettings:
         invoice_padding_label=os.environ.get(
             "INVOICE_PADDING_LABEL", "Support work"
         ),
+        invoice_warn_overtime=os.environ.get(
+            "INVOICE_WARN_OVERTIME",
+            "Overtime: +{overtime} h above the contractual minimum.",
+        ),
+        invoice_warn_under=os.environ.get(
+            "INVOICE_WARN_UNDER",
+            "Under minimum: logged {logged} h out of {minimum} h required. Missing {missing} h.",
+        ),
+        invoice_hours_unit=os.environ.get("INVOICE_HOURS_UNIT", "h"),
+        invoice_total_label=os.environ.get("INVOICE_TOTAL_LABEL", "Total"),
+        invoice_currency_symbol=os.environ.get("INVOICE_CURRENCY_SYMBOL", "usd"),
     )

@@ -17,14 +17,21 @@ def test_load_settings_success() -> None:
     assert settings.field_contractor_rate == "contractor_rate"
     assert settings.invoice_task_prefix == "Issue"
     assert settings.invoice_padding_label == "Support work"
+    assert "{overtime}" in settings.invoice_warn_overtime
+    assert "{logged}" in settings.invoice_warn_under
 
 
 def test_load_settings_invoice_locale(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("INVOICE_TASK_PREFIX", "Задача")
-    monkeypatch.setenv("INVOICE_PADDING_LABEL", "Техническая поддержка проекта")
+    # Verify that all locale-related env vars are picked up correctly.
+    monkeypatch.setenv("INVOICE_TASK_PREFIX", "Issue")
+    monkeypatch.setenv("INVOICE_PADDING_LABEL", "Support work")
+    monkeypatch.setenv("INVOICE_WARN_OVERTIME", "Extra: +{overtime} h.")
+    monkeypatch.setenv("INVOICE_WARN_UNDER", "Short: {logged} h of {minimum} h. Gap: {missing} h.")
     settings = load_settings()
-    assert settings.invoice_task_prefix == "Задача"
-    assert settings.invoice_padding_label == "Техническая поддержка проекта"
+    assert settings.invoice_task_prefix == "Issue"
+    assert settings.invoice_padding_label == "Support work"
+    assert settings.invoice_warn_overtime == "Extra: +{overtime} h."
+    assert settings.invoice_warn_under == "Short: {logged} h of {minimum} h. Gap: {missing} h."
 
 
 def test_load_settings_strips_trailing_slash(monkeypatch: pytest.MonkeyPatch) -> None:

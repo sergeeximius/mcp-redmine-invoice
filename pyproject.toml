@@ -1,6 +1,6 @@
 [project]
 name = "mcp-redmine-invoice"
-version = "0.3.3"
+version = "0.4.6"
 description = "MCP server that turns Redmine time-tracking data into client invoices and contractor settlement reports."
 readme = "README.md"
 license = "MIT"
@@ -26,7 +26,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "mcp[cli]>=1.9.0",
+    # mcp 2.0.0 (PyPI, 2026-07-30) removed mcp.server.fastmcp and breaks this server
+    "mcp[cli]>=1.9.0,<2.0.0",
     "python-redmine>=2.5.0",
     "python-dateutil>=2.9.0",
     "pydantic>=2.7.0",

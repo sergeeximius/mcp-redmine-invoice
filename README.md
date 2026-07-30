@@ -178,12 +178,17 @@ Generate a client-facing invoice for a single project.
   "totals": { "hours": 12.0, "cost": 28800.0 },
   "warnings": ["Overtime: +2.0 h above the contractual minimum."],
   "rendered_csv": "date,task_id,task_description,hours,amount\n...\nTOTAL,,,12,28800",
+  "rendered_markdown": "#### Project name\n- `07.04` · ... · 1.5 ч · 3 600 ₽\n...\n**Итого:** 12 ч — 28 800 ₽",
 }
 ```
 
 `rendered_csv` is an RFC 4180 CSV string with columns
-`date,task_id,task_description,hours,amount` and a trailing `TOTAL` row.
-Output it verbatim in a fenced code block — do not recompute or reformat numbers.
+`date,task_id,task_description,hours,amount` and a trailing `TOTAL` row —
+intended for machine consumption (xlsx export, spreadsheets).
+`rendered_markdown` is a chat-ready block: `#### <title>` heading, one
+bullet per entry (`` `DD.MM` · user · task · H ч · A ₽ ``), an `**Итого:**`
+line and warning bullets if any. Output it verbatim — do not recompute or
+reformat numbers.
 When `min_hours` is set and total logged hours fall short, a padding entry
 (`Support work` / configured via `INVOICE_PADDING_LABEL`) is automatically
 appended so that the total reaches the contractual minimum.
@@ -195,7 +200,8 @@ On failure the tool returns `{"error": "<message>"}`.
 Generate a settlement report for one contractor, optionally restricted to
 a single project.
 
-Returns the same shape as `client_invoice` (with `rendered_csv`) plus a
+Returns the same shape as `client_invoice` (with `rendered_csv` and
+`rendered_markdown`) plus a
 `contractor` block and an optional `project` reference.
 See [the schemas](mcp_redmine_invoice/schemas.py).
 
